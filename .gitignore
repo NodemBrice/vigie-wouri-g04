@@ -1,0 +1,35 @@
+# Secrets et environnements locaux
+.env
+groupe.env
+.venv/
+venv/
+env/
+
+# Caches Python et outils
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# Bases de données, journaux et rapports générés
+db/*.db
+db/*.sqlite*
+logs/*.log
+sauvegardes/
+rapports/
+
+# Données volumineuses / images collectées
+data/images/
+data/captures/
+data/commons/
+data/miniatures/
+data/journaux/
+
+# Formats d'images hors fixtures de test
+*.png
+*.jpg
+*.jpeg
+*.webp
+!tests/fixtures/**
