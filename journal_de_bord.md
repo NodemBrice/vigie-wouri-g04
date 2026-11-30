@@ -4,3 +4,6 @@
 | --- | --- | --- | --- | --- |
 | 2026-11-29 | Brice (Membre 1) | Préparation / Socle | Création du dépôt `vigie_wouri`, `.gitignore`, `.env.example`, `requirements.txt`, `src/config.py`, `src/stockage.py` (11 tables SQLite), `main.py` et tests de base | Terminé |
 | 2026-11-30 | Brice (Membre 1) | Mission 1 | Implémentation de `src/collecte/client.py` (sync + async `httpx2`, `robots.txt`, `Crawl-delay`, `Retry-After`, concurrence, table `requetes`) et 5 tests hors-ligne `tests/test_collecte.py` | Terminé |
+
+
+| 2026-11-30 | Zidane (Membre 2) | Mission 2 | Implémentation du projet Scrapy `src/scraping/` (models Pydantic, middleware connecté à `ClientCollecte`, spider paginé annonces/partenaires/`srcset`/`controles`, pipelines SQLite idempotents, `runner.py`) et 4 tests hors-ligne `tests/test_scraping.py` | Terminé |
