@@ -1,15 +1,11 @@
 {
-  "date": "2026-11-30T19:13:43+00:00",
+  "date": "2026-11-30T20:13:05+00:00",
   "groupe": "G04",
-  "nb_erreurs": 2,
+  "nb_erreurs": 1,
   "erreurs": [
     {
       "etape": "mission_3_playwright",
-      "message": "Locator.fill: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator(\"input[name=\\\"identifiant\\\"]\")\n"
-    },
-    {
-      "etape": "volet_cybersecurite",
-      "message": "Client error '404 Not Found' for url 'http://127.0.0.1:8000/espace/connexion'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404"
+      "message": "Page.expect_response: Timeout 60000ms exceeded while waiting for event \"response\""
     }
   ]
 }
