@@ -7,3 +7,4 @@
 
 
 | 2026-11-30 | Zidane (Membre 2) | Mission 2 | Implémentation du projet Scrapy `src/scraping/` (models Pydantic, middleware connecté à `ClientCollecte`, spider paginé annonces/partenaires/`srcset`/`controles`, pipelines SQLite idempotents, `runner.py`) et 4 tests hors-ligne `tests/test_scraping.py` | Terminé |
+| 2026-11-30 | Brice (Membre 1) | Mission 6 & Volet ASI | Implémentation de `src/exploitation/asi.py` (rotation logs, sauvegarde SQLite, miniatures, purge >30j, mesures stockage/304, alertes), `src/exploitation/rapport.py`, orchestrateur tolérant aux pannes `main.py`, `deploy/planification.md` et 5 tests hors-ligne `tests/test_exploitation.py` | En cours (prêt pour intégration) |
