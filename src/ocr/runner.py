@@ -1,8 +1,11 @@
-from src.config import charger_config
-from volet_ia import verifier_tout
+"""Point d'entrée Mission 5 (OCR & vérifications) appelé par main.py."""
+
+from __future__ import annotations
+
+from src.config import Config, charger_config
+from src.ocr.lecture_captures import verifier_tout
 
 
-def executer(config=None):
-    if config is None:
-        config = charger_config()
-    return verifier_tout(config)
+def executer(config: Config | None = None) -> dict[str, int]:
+    cfg = config or charger_config()
+    return verifier_tout(cfg)

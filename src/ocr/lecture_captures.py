@@ -1,4 +1,9 @@
-import re, sys
+"""Mission 5 : lecture OCR Tesseract des captures, comparaison prix, pHash et jeton visuel."""
+
+from __future__ import annotations
+
+import re
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -7,17 +12,34 @@ import imagehash
 import numpy as np
 import pytesseract
 
-from src.config import charger_config
-from src.stockage import ouvrir_connexion, enregistrer_controle, horodatage_iso
+from src.config import Config, charger_config
+from src.stockage import horodatage_iso, ouvrir_connexion
 
-FICHIER_METHODE = Path("methode_ocr.txt")  # écrit par volet_ia.py (meilleur prétraitement)
+FICHIER_METHODE = Path("methode_ocr.txt")  # écrit par Volet_IA.py (meilleur prétraitement)
 SEUIL_PHASH = 5
-LANG = "fra" if "fra" in pytesseract.get_languages() else "eng"
 
 NOMBRE = r"(\d{1,3}(?:[ \u00a0\u202f.,]\d{3})+|\d+)"
 PRIX = re.compile(NOMBRE + r"\s*F\s?CFA", re.I)
 PRIX_PAGE = re.compile(r"Prix\s*:?\s*" + NOMBRE + r"\s*F\s?CFA", re.I)
-JETON = re.compile(r"Contr[oô]le visuel\s*:\s*([0-9A-F]{8})", re.I)
+JETON = re.compile(r"Contr.{1,2}le\s+visuel\s*:?\s*([0-9A-F]{8,})", re.I)
+
+_LANG_CACHE: str | None = None
+
+
+def configurer_tesseract(config: Config | None = None) -> str:
+    """Configure le binaire Tesseract depuis .env et retourne la langue disponible."""
+    global _LANG_CACHE
+    cfg = config or charger_config()
+    if cfg.tesseract_cmd and Path(cfg.tesseract_cmd).exists():
+        pytesseract.pytesseract.tesseract_cmd = cfg.tesseract_cmd
+
+    if _LANG_CACHE is None:
+        try:
+            langues = pytesseract.get_languages(config="")
+            _LANG_CACHE = "fra" if "fra" in langues else "eng"
+        except Exception:
+            _LANG_CACHE = "eng"
+    return _LANG_CACHE
 
 
 # ---------- Prétraitements ----------
@@ -39,7 +61,7 @@ def agrandi_binarise(img):
 
 
 def recadre_bandeau(img):
-    """Moitié gauche de la capture (zone de l'image avec le bandeau), agrandie."""
+    """Moitié supérieure/gauche de la capture (zone de l'image avec le bandeau), agrandie."""
     h, w = img.shape[:2]
     return agrandi(img[: int(h * 0.6), : int(w * 0.6)])
 
@@ -53,33 +75,36 @@ PRETRAITEMENTS = {
 }
 
 
-def methode_courante():
-    if FICHIER_METHODE.exists():
-        nom = FICHIER_METHODE.read_text().strip()
+def methode_courante(racine: Path | None = None) -> str:
+    fichier = (racine / FICHIER_METHODE) if racine else FICHIER_METHODE
+    if fichier.exists():
+        nom = fichier.read_text(encoding="utf-8").strip()
         if nom in PRETRAITEMENTS:
             return nom
     return "agrandi"
 
 
 # ---------- OCR ----------
-def lire_image(chemin):
+def lire_image(chemin: Path | str):
     img = cv2.imdecode(np.fromfile(str(chemin), dtype=np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise FileNotFoundError(chemin)
     return img
 
 
-def lire_texte(img, methode=None):
-    methode = methode or methode_courante()
+def lire_texte(img, methode: str | None = None, config: Config | None = None) -> str:
+    lang = configurer_tesseract(config)
+    methode = methode or methode_courante(config.racine_projet if config else None)
     return pytesseract.image_to_string(
-        PRETRAITEMENTS[methode](img), lang=LANG, config="--oem 3 --psm 11")
+        PRETRAITEMENTS[methode](img), lang=lang, config="--oem 3 --psm 11"
+    )
 
 
-def en_entier(s):
+def en_entier(s: str) -> int:
     return int(re.sub(r"\D", "", s))
 
 
-def extraire(texte):
+def extraire(texte: str) -> tuple[int | None, int | None, str | None]:
     """Retourne (prix_page, prix_banniere, jeton)."""
     page = PRIX_PAGE.search(texte)
     prix_page = en_entier(page.group(1)) if page else None
@@ -95,12 +120,12 @@ def extraire(texte):
     return prix_page, banniere, (j.group(1).upper() if j else None)
 
 
-def prix_affiche(prix_page, banniere):
+def prix_affiche(prix_page: int | None, banniere: int | None) -> int | None:
     """Prix que voit l'acheteur : le bandeau promo s'il existe, sinon le prix de la page."""
     return banniere if banniere is not None else prix_page
 
 
-def decider(prix_lu, prix_saisi, sim):
+def decider(prix_lu: int | None, prix_saisi: int, sim) -> str:
     if prix_lu is None:
         return "illisible"
     if prix_lu != prix_saisi:
@@ -111,7 +136,7 @@ def decider(prix_lu, prix_saisi, sim):
 
 
 # ---------- Photos quasi identiques (pHash du membre 3) ----------
-def photos_similaires(con):
+def photos_similaires(con) -> dict[str, tuple[str, int]]:
     try:
         lignes = con.execute(
             "SELECT annonce, phash FROM images WHERE phash IS NOT NULL AND annonce IS NOT NULL"
@@ -119,9 +144,9 @@ def photos_similaires(con):
     except Exception:
         return {}
     hashes = [(l["annonce"], imagehash.hex_to_hash(l["phash"])) for l in lignes]
-    res = {}
+    res: dict[str, tuple[str, int]] = {}
     for i, (a, h) in enumerate(hashes):
-        for b, h2 in hashes[i + 1:]:
+        for b, h2 in hashes[i + 1 :]:
             if a == b:
                 continue
             d = h - h2
@@ -133,21 +158,25 @@ def photos_similaires(con):
 
 
 # ---------- Vérification en base ----------
-def verifier_tout():
-    config = charger_config()
-    con = ouvrir_connexion(config.chemin_db)
+def verifier_tout(config: Config | None = None) -> dict[str, int]:
+    cfg = config or charger_config()
+    configurer_tesseract(cfg)
+    con = ouvrir_connexion(cfg.chemin_db)
     similaires = photos_similaires(con)
-    methode = methode_courante()
+    methode = methode_courante(cfg.racine_projet)
     lignes = con.execute(
         """SELECT c.annonce, c.chemin, c.url, c.date, a.prix_saisi
            FROM captures c JOIN annonces a ON a.annonce = c.annonce
            WHERE c.date = (SELECT MAX(date) FROM captures WHERE annonce = c.annonce)"""
     ).fetchall()
 
-    bilan = {}
+    bilan: dict[str, int] = {}
     for l in lignes:
         try:
-            texte = lire_texte(lire_image(l["chemin"]), methode)
+            chemin_cap = Path(l["chemin"])
+            if not chemin_cap.is_absolute():
+                chemin_cap = cfg.racine_projet / chemin_cap
+            texte = lire_texte(lire_image(chemin_cap), methode, config=cfg)
             prix_page, banniere, jeton = extraire(texte)
         except Exception as e:
             print("ERREUR", l["annonce"], repr(e))
@@ -164,23 +193,38 @@ def verifier_tout():
                (annonce, prix_saisi, prix_lu, ecart, statut, methode_ocr, texte_brut,
                 photo_similaire_de, distance_phash, date_verification)
                VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (l["annonce"], l["prix_saisi"], prix_lu, ecart, statut, methode, texte,
-             sim[0] if sim else None, sim[1] if sim else None, horodatage_iso()),
+            (
+                l["annonce"],
+                l["prix_saisi"],
+                prix_lu,
+                ecart,
+                statut,
+                methode,
+                texte,
+                sim[0] if sim else None,
+                sim[1] if sim else None,
+                horodatage_iso(),
+            ),
         )
         if jeton:
-            enregistrer_controle(config.chemin_db, urlparse(l["url"]).path,
-                                 jeton, l["date"][:10], "visuel")
+            con.execute(
+                """INSERT INTO controles (chemin, jeton, jour, source)
+                   VALUES (?, ?, ?, 'visuel')
+                   ON CONFLICT(chemin, jour, source) DO UPDATE SET jeton = excluded.jeton""",
+                (urlparse(l["url"]).path, jeton, l["date"][:10]),
+            )
         bilan[statut] = bilan.get(statut, 0) + 1
     con.commit()
     con.close()
-    print(bilan)
+    print("[Mission 5 OCR] Bilan :", bilan)
+    return bilan
 
 
-# ---------- Test sans base : python lecture_captures.py dossier_png ----------
-def tester(dossier):
+def tester(dossier: str) -> None:
+    cfg = charger_config()
     for f in sorted(Path(dossier).glob("*.png")):
         for nom in PRETRAITEMENTS:
-            print(f.name, nom, "->", extraire(lire_texte(lire_image(f), nom)))
+            print(f.name, nom, "->", extraire(lire_texte(lire_image(f), nom, config=cfg)))
 
 
 if __name__ == "__main__":
