@@ -1,7 +1,8 @@
 import asyncio
 import argparse
 import logging
-
+from datetime import date
+from pathlib import Path
 from urllib.parse import urlparse
 from contextlib import closing
 
@@ -9,6 +10,7 @@ from src.config import charger_config, creer_dossiers
 from src.collecte.client import ClientCollecteAsync
 
 from src.stockage import (
+    enregistrer_controle,
     ouvrir_connexion,
     horodatage_iso
 )
@@ -52,7 +54,7 @@ def recuperer_image(config, url):
         """, (url,)).fetchone()
 
 
-# 3. Enregistrer une image dans SQLite
+# 3. Enregistrer une image dans SQLite (et son jeton de controle EXIF si present)
 def enregistrer_image(config, annonce, url, resultat):
 
     with closing(ouvrir_connexion(config.chemin_db)) as conn:
@@ -91,6 +93,16 @@ def enregistrer_image(config, annonce, url, resultat):
         ))
 
         conn.commit()
+
+    jeton = resultat.get("jeton_controle")
+    if jeton:
+        enregistrer_controle(
+            config.chemin_db,
+            urlparse(url).path,
+            jeton,
+            date.today().isoformat(),
+            "image",
+        )
 
 
 # 4. Traiter une photo Wouri
@@ -144,8 +156,6 @@ async def traiter_photo(client, config, photo):
 
     # Enregistrer uniquement les images nouvelles ou modifiees
     if resultat["statut"] == 200:
-
-        from pathlib import Path
 
         resultat["chemin"] = Path(
             resultat["chemin"]

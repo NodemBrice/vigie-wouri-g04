@@ -6,6 +6,8 @@ import argparse
 import importlib
 import json
 import logging
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -25,29 +27,82 @@ from src.stockage import horodatage_iso, initialiser_base, ouvrir_connexion
 
 EtapeFn = Callable[[Config], Any]
 
-ETAPES_MISSIONS: list[tuple[str, str]] = [
-    ("mission_2_scrapy", "src.scraping.runner"),
-    ("mission_3_playwright", "src.navigateur.runner"),
-    ("mission_4_images_wouri", "src.images.wouri"),
-    ("mission_4_wikimedia", "src.images.commons"),
-    ("mission_5_ocr", "src.ocr.runner"),
-    ("volet_cybersecurite", "src.securite.runner"),
-]
+
+def _etape_mission_2_scrapy(cfg: Config, max_pages: int | None = None) -> None:
+    """Lance Scrapy dans un sous-processus pour éviter tout conflit Twisted / asyncio."""
+    cmd = [sys.executable, "-m", "src.scraping.runner"]
+    if max_pages is not None:
+        cmd.extend(["--max-pages", str(max_pages)])
+    resultat = subprocess.run(cmd, cwd=cfg.racine_projet, check=False)
+    if resultat.returncode != 0:
+        raise RuntimeError(f"Mission 2 (Scrapy) a échoué avec le code {resultat.returncode}")
 
 
-def _construire_etapes_par_defaut(logger: logging.Logger) -> list[tuple[str, EtapeFn]]:
-    """Charge dynamiquement les modules des missions disponibles sans bloquer si absents."""
-    etapes: list[tuple[str, EtapeFn]] = []
-    for nom_etape, nom_module in ETAPES_MISSIONS:
-        try:
-            module = importlib.import_module(nom_module)
-            fonction = getattr(module, "executer", None)
-            if callable(fonction):
-                etapes.append((nom_etape, fonction))
-            else:
-                logger.info("Étape %s : module %s sans fonction executer(), ignorée.", nom_etape, nom_module)
-        except ModuleNotFoundError:
-            logger.info("Étape %s : en attente du module %s.", nom_etape, nom_module)
+def _etape_mission_3_playwright(cfg: Config, limite: int | None = None) -> None:
+    """Lance les captures Playwright et la collecte des statistiques partenaire."""
+    from src.navigateur.captures import executer_captures
+    from src.navigateur.partenaire import executer_partenaire
+
+    executer_captures(config=cfg, limite=limite)
+    executer_partenaire(config=cfg)
+
+
+def _etape_mission_4_wouri(cfg: Config, limite: int | None = None) -> None:
+    """Lance le téléchargement asynchrone des images Wouri (ETag/304, pHash, EXIF)."""
+    from src.images.wouri import executer_wouri
+
+    executer_wouri(config=cfg, limite=limite)
+
+
+def _etape_mission_4_commons(cfg: Config, limite_par_ville: int = 10) -> None:
+    """Lance la collecte Wikimedia Commons (miniatures <= 800 px sous licences autorisées)."""
+    from src.images.commons import executer_commons
+
+    executer_commons(config=cfg, limite=limite_par_ville)
+
+
+def _etape_volet_cyber(cfg: Config) -> dict[str, Any]:
+    """Télécharge et analyse le journal du 14 novembre + liste les photos avec GPS."""
+    from src.securite.analyse_robot import detecter_robots, telecharger_journal_14_novembre
+    from src.securite.exif_cleaner import lister_photos_gps
+
+    chemin_log = cfg.dossier_journaux / "acces-2026-11-14.log"
+    if not chemin_log.exists():
+        chemin_log = telecharger_journal_14_novembre(cfg)
+
+    detection = detecter_robots(chemin_log)
+    photos_gps = lister_photos_gps(cfg.chemin_db)
+    return {
+        "nb_robots_detectes": len(detection.get("robots_detectes", [])),
+        "nb_visiteurs_non_signales": detection.get("nb_visiteurs_non_signales", 0),
+        "nb_photos_gps": len(photos_gps),
+    }
+
+
+def _construire_etapes_par_defaut(
+    logger: logging.Logger,
+    rapide: bool = False,
+) -> list[tuple[str, EtapeFn]]:
+    """Assemble toutes les missions disponibles dans l'ordre du pipeline."""
+    etapes: list[tuple[str, EtapeFn]] = [
+        ("mission_2_scrapy", lambda c: _etape_mission_2_scrapy(c, max_pages=1 if rapide else None)),
+        ("mission_3_playwright", lambda c: _etape_mission_3_playwright(c, limite=3 if rapide else None)),
+        ("mission_4_images_wouri", lambda c: _etape_mission_4_wouri(c, limite=5 if rapide else None)),
+        ("mission_4_wikimedia", lambda c: _etape_mission_4_commons(c, limite_par_ville=2 if rapide else 10)),
+    ]
+
+    # Mission 5 (OCR) : branchée automatiquement dès que src.ocr.runner existe
+    try:
+        mod_ocr = importlib.import_module("src.ocr.runner")
+        fn_ocr = getattr(mod_ocr, "executer", None)
+        if callable(fn_ocr):
+            etapes.append(("mission_5_ocr", fn_ocr))
+        else:
+            logger.info("Étape mission_5_ocr : src.ocr.runner sans fonction executer(), ignorée.")
+    except ModuleNotFoundError:
+        logger.info("Étape mission_5_ocr : en attente de la PR de Membre 4 (src.ocr.runner).")
+
+    etapes.append(("volet_cybersecurite", _etape_volet_cyber))
     return etapes
 
 
@@ -55,6 +110,7 @@ def executer_plateforme(
     config: Config | None = None,
     reset: bool = False,
     avec_purge: bool = False,
+    rapide: bool = False,
     etapes_personnalisees: list[tuple[str, EtapeFn]] | None = None,
 ) -> dict[str, Any]:
     """Enchaîne toutes les étapes de la Vigie sans qu'un échec n'interrompe les suivantes."""
@@ -77,12 +133,17 @@ def executer_plateforme(
         )
         id_execution = cur.lastrowid
 
-    logger.info("=== Démarrage Vigie Wouri (groupe=%s, exec=#%s) ===", cfg.code_groupe, id_execution)
+    logger.info(
+        "=== Démarrage Vigie Wouri (groupe=%s, exec=#%s, rapide=%s) ===",
+        cfg.code_groupe,
+        id_execution,
+        rapide,
+    )
 
     etapes = (
         etapes_personnalisees
         if etapes_personnalisees is not None
-        else _construire_etapes_par_defaut(logger)
+        else _construire_etapes_par_defaut(logger, rapide=rapide)
     )
 
     erreurs: list[dict[str, str]] = []
@@ -188,8 +249,13 @@ def main() -> None:
         action="store_true",
         help="Exécute aussi la purge des captures > 30 jours et des annonces retirées.",
     )
+    parser.add_argument(
+        "--rapide",
+        action="store_true",
+        help="Mode test rapide sur un petit échantillon (1 page, 3 captures, 5 images, 2 Commons/ville).",
+    )
     args = parser.parse_args()
-    executer_plateforme(reset=args.reset, avec_purge=args.purge)
+    executer_plateforme(reset=args.reset, avec_purge=args.purge, rapide=args.rapide)
 
 
 if __name__ == "__main__":

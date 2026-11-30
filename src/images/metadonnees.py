@@ -1,7 +1,10 @@
 import hashlib
+import re
 
 from PIL import Image, ExifTags
 import imagehash
+
+MOTIF_CONTROLE_EXIF = re.compile(r"controle=([0-9a-fA-F]+)", re.IGNORECASE)
 
 
 # 1. Calculer l'empreinte SHA-256
@@ -43,14 +46,15 @@ def convertir_gps(coordonnees, reference):
     return valeur
 
 
-# 4. Extraire les metadonnees EXIF
+# 4. Extraire les metadonnees EXIF (appareil, date, GPS, jeton de controle)
 def extraire_exif(chemin):
 
     resultat = {
         "appareil": None,
         "date_exif": None,
         "gps_lat": None,
-        "gps_lon": None
+        "gps_lon": None,
+        "jeton_controle": None,
     }
 
     with Image.open(chemin) as image:
@@ -59,6 +63,12 @@ def extraire_exif(chemin):
 
         if not exif:
             return resultat
+
+        # Jeton de controle dans EXIF 270 (ImageDescription: controle=<hex>)
+        description = str(exif.get(270, "")).strip()
+        correspondance = MOTIF_CONTROLE_EXIF.search(description)
+        if correspondance:
+            resultat["jeton_controle"] = correspondance.group(1)
 
         # Fabricant et modele de l'appareil
         fabricant = str(exif.get(271, "")).strip()
