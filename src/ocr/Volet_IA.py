@@ -1,6 +1,9 @@
+
 import csv
 import re
 import time
+from pathlib import Path
+
 import pytesseract
 
 from src.config import charger_config
@@ -17,126 +20,461 @@ from src.ocr.lecture_captures import (
 from src.stockage import ouvrir_connexion
 
 
-def configurer_tesseract(config=None):
-    if config is not None and getattr(config, "tesseract_cmd", None):
+# --------------------------------------------------
+# 1. CHEMINS DU PROJET
+# --------------------------------------------------
+
+RACINE = Path(__file__).resolve().parents[2]
+FICHIER_REFERENCE = RACINE / "reference.csv"
+FICHIER_RESULTATS = RACINE / "resultats_ia.md"
+
+
+# --------------------------------------------------
+# 2. CONFIGURATION TESSERACT
+# --------------------------------------------------
+
+def configurer_tesseract(config):
+    if getattr(config, "tesseract_cmd", None):
         pytesseract.pytesseract.tesseract_cmd = config.tesseract_cmd
+
     try:
         return pytesseract.get_languages(config="")
     except Exception:
         return []
 
 
-def entier(s):
-    if s is None:
+# --------------------------------------------------
+# 3. CONVERSION DES PRIX
+# --------------------------------------------------
+
+def entier(valeur):
+    if valeur is None:
         return 0
-    chiffres = re.sub(r"\D", "", str(s))
+
+    chiffres = re.sub(r"\D", "", str(valeur))
+
     return int(chiffres) if chiffres else 0
 
 
-def _est_suspect(val):
-    if isinstance(val, bool):
-        return int(val)
-    if val is None:
+# --------------------------------------------------
+# 4. CONVERSION DES ETIQUETTES
+# --------------------------------------------------
+
+def est_suspect(valeur):
+    if isinstance(valeur, bool):
+        return int(valeur)
+
+    if valeur is None:
         return 0
-    txt = str(val).strip().lower()
-    if txt in {"1", "true", "oui", "yes", "suspect", "suspecte"}:
+
+    texte = str(valeur).strip().lower()
+
+    if texte in {"oui", "yes", "true", "1", "suspect", "suspecte"}:
         return 1
-    try:
-        return 1 if int(float(txt)) != 0 else 0
-    except ValueError:
+
+    if texte in {"non", "no", "false", "0", "conforme"}:
         return 0
 
+    return None
 
-def verifier_tout(config=None):
-    if config is None:
-        config = charger_config()
 
-    configurer_tesseract(config)
-    con = ouvrir_connexion(config.chemin_db)
-    similaires = photos_similaires(con)
+# --------------------------------------------------
+# 5. CHARGEMENT DES REFERENCES
+# --------------------------------------------------
 
-    with open("reference.csv", newline="", encoding="utf-8") as f:
-        ref = list(csv.DictReader(f))
+def charger_references():
+    if not FICHIER_REFERENCE.exists():
+        raise FileNotFoundError(
+            f"Fichier introuvable : {FICHIER_REFERENCE}"
+        )
+
+    with open(
+        FICHIER_REFERENCE,
+        "r",
+        newline="",
+        encoding="utf-8-sig"
+    ) as fichier:
+        references = list(csv.DictReader(fichier))
+
+    if not references:
+        raise ValueError("Le fichier reference.csv est vide.")
+
+    return references
+
+
+# --------------------------------------------------
+# 6. ENREGISTREMENT DES REFERENCES
+# --------------------------------------------------
+
+def enregistrer_references(references):
+    if not references:
+        return
+
+    colonnes = list(references[0].keys())
+
+    with open(
+        FICHIER_REFERENCE,
+        "w",
+        newline="",
+        encoding="utf-8-sig"
+    ) as fichier:
+        writer = csv.DictWriter(
+            fichier,
+            fieldnames=colonnes
+        )
+
+        writer.writeheader()
+        writer.writerows(references)
+
+
+# --------------------------------------------------
+# 7. CONSTITUTION DE L'ECHANTILLON
+# --------------------------------------------------
+
+def construire_echantillon(con, references, similaires):
 
     echantillon = []
-    for r in ref:
-        prix_brut = r.get("prix_affiche_reel") or r.get("prix_affiche")
-        suspect_brut = r.get("suspecte_reelle") or r.get("suspecte")
+    nouvelles_etiquettes = 0
 
-        l = con.execute(
-            """SELECT c.chemin, a.prix_saisi FROM captures c
-               JOIN annonces a ON a.annonce = c.annonce
-               WHERE c.annonce = ? ORDER BY c.date DESC LIMIT 1""",
-            (r["annonce"],),
-        ).fetchone()
-        if l is None:
-            print("Pas de capture pour", r["annonce"])
+    for reference in references:
+
+        annonce = reference.get("annonce", "").strip()
+
+        if not annonce:
             continue
 
+        # Prix de référence
+        vrai_prix = entier(
+            reference.get("prix_affiche_reel")
+        )
+
+        if vrai_prix == 0:
+            print(f"[IGNORÉ] {annonce} : prix de référence absent")
+            continue
+
+        # Récupération de la capture et du prix saisi
+        capture = con.execute(
+            """
+            SELECT c.chemin, a.prix_saisi
+            FROM captures c
+            JOIN annonces a ON a.annonce = c.annonce
+            WHERE c.annonce = ?
+            ORDER BY c.date DESC
+            LIMIT 1
+            """,
+            (annonce,)
+        ).fetchone()
+
+        if capture is None:
+            print(f"[IGNORÉ] {annonce} : capture introuvable")
+            continue
+
+        image = lire_image(capture["chemin"])
+
+        if image is None:
+            print(f"[IGNORÉ] {annonce} : image illisible")
+            continue
+
+        prix_saisi = entier(capture["prix_saisi"])
+
+        # Détection d'une photo similaire
+        photo_similaire = bool(similaires.get(annonce))
+
+        # Etiquette automatique provisoire
+        # Une annonce est suspecte si son prix diffère
+        # ou si une photo similaire est détectée.
+        etiquette_calculee = int(
+            vrai_prix != prix_saisi or photo_similaire
+        )
+
+        # On conserve une éventuelle étiquette déjà renseignée.
+        etiquette_existante = est_suspect(
+            reference.get("suspecte_reelle")
+        )
+
+        if etiquette_existante is None:
+            etiquette_existante = etiquette_calculee
+
+            reference["suspecte_reelle"] = (
+                "oui" if etiquette_calculee else "non"
+            )
+
+            reference["remarque"] = (
+                "Etiquette automatique provisoire : "
+                "comparaison prix et pHash"
+            )
+
+            nouvelles_etiquettes += 1
+
         echantillon.append({
-            "annonce": r["annonce"],
-            "vrai_prix": entier(prix_brut),
-            "vrai_suspect": _est_suspect(suspect_brut),
-            "prix_saisi": l["prix_saisi"],
-            "img": lire_image(l["chemin"]),
+            "annonce": annonce,
+            "vrai_prix": vrai_prix,
+            "vrai_suspect": etiquette_existante,
+            "prix_saisi": prix_saisi,
+            "img": image,
+            "photo_similaire": similaires.get(annonce),
         })
 
-    n = len(echantillon)
-    print(f"{n} annonces de référence utilisées")
-    if n == 0:
-        return None
+    enregistrer_references(references)
 
-    taux, temps = {}, {}
+    print(f"\nAnnonces exploitables : {len(echantillon)}")
+    print(f"Nouvelles étiquettes générées : {nouvelles_etiquettes}")
+
+    return echantillon
+
+
+# --------------------------------------------------
+# 8. EVALUATION DES PRETRAITEMENTS
+# --------------------------------------------------
+
+def evaluer_pretraitements(echantillon):
+
+    taux = {}
+    temps = {}
+
+    nombre = len(echantillon)
+
+    print("\nÉvaluation des prétraitements OCR...")
+
     for nom in PRETRAITEMENTS:
-        ok, debut = 0, time.perf_counter()
-        for e in echantillon:
-            p, b, _ = extraire(lire_texte(e["img"], nom))
-            ok += prix_affiche(p, b) == e["vrai_prix"]
-        taux[nom] = ok / n
-        temps[nom] = (time.perf_counter() - debut) / n
 
-    meilleur = max(taux, key=taux.get)
-    FICHIER_METHODE.write_text(meilleur, encoding="utf-8")
+        corrects = 0
+        debut = time.perf_counter()
 
-    vp = fp = fn = vn = 0
-    for e in echantillon:
-        p, b, _ = extraire(lire_texte(e["img"], meilleur))
-        statut = decider(prix_affiche(p, b), e["prix_saisi"], similaires.get(e["annonce"]))
+        for annonce in echantillon:
+
+            texte = lire_texte(
+                annonce["img"],
+                nom
+            )
+
+            prix_page, prix_bandeau, _ = extraire(texte)
+
+            prix_ocr = entier(
+                prix_affiche(prix_page, prix_bandeau)
+            )
+
+            if prix_ocr == annonce["vrai_prix"]:
+                corrects += 1
+
+        duree = time.perf_counter() - debut
+
+        taux[nom] = corrects / nombre
+        temps[nom] = duree / nombre
+
+    # Meilleur taux, puis meilleur temps en cas d'égalité
+    meilleur = max(
+        PRETRAITEMENTS,
+        key=lambda nom: (taux[nom], -temps[nom])
+    )
+
+    FICHIER_METHODE.write_text(
+        meilleur,
+        encoding="utf-8"
+    )
+
+    return taux, temps, meilleur
+
+
+# --------------------------------------------------
+# 9. MATRICE DE CONFUSION
+# --------------------------------------------------
+
+def calculer_matrice(echantillon, meilleur):
+
+    vp = 0
+    fp = 0
+    fn = 0
+    vn = 0
+    non_evalues = 0
+
+    for annonce in echantillon:
+
+        texte = lire_texte(
+            annonce["img"],
+            meilleur
+        )
+
+        prix_page, prix_bandeau, _ = extraire(texte)
+
+        prix_ocr = prix_affiche(
+            prix_page,
+            prix_bandeau
+        )
+
+        statut = decider(
+            prix_ocr,
+            annonce["prix_saisi"],
+            annonce["photo_similaire"]
+        )
+
         predit = str(statut).startswith("suspect")
-        if predit and e["vrai_suspect"]:
+
+        # Une lecture illisible ne doit pas être considérée
+        # automatiquement comme une annonce conforme.
+        if str(statut).lower() == "illisible":
+            non_evalues += 1
+            continue
+
+        reel = annonce["vrai_suspect"]
+
+        if reel == 1 and predit:
             vp += 1
-        elif predit:
+
+        elif reel == 0 and predit:
             fp += 1
-        elif e["vrai_suspect"]:
+
+        elif reel == 1 and not predit:
             fn += 1
+
         else:
             vn += 1
 
-    precision = vp / (vp + fp) if vp + fp else 0
-    rappel = vp / (vp + fn) if vp + fn else 0
+    precision = (
+        vp / (vp + fp)
+        if vp + fp else 0
+    )
+
+    rappel = (
+        vp / (vp + fn)
+        if vp + fn else 0
+    )
+
+    return vp, fp, fn, vn, non_evalues, precision, rappel
+
+
+# --------------------------------------------------
+# 10. GENERATION DU RAPPORT
+# --------------------------------------------------
+
+def generer_rapport(
+    echantillon,
+    taux,
+    temps,
+    meilleur,
+    matrice
+):
+
+    vp, fp, fn, vn, non_evalues, precision, rappel = matrice
 
     lignes = [
-        "## Volet IA : qualité de la lecture des prix\n",
-        f"Échantillon : {n} annonces (reference.csv)\n",
-        "| Prétraitement | Taux de prix correctement lus | Temps moyen / capture |",
-        "|---|---|---|",
+        "# Volet IA : qualité de la lecture des prix\n",
+        f"Nombre d'annonces évaluées : {len(echantillon)}\n",
+
+        "## 1. Comparaison des prétraitements OCR\n",
+
+        "| Prétraitement | Prix correctement lus | Taux de lecture | Temps moyen |",
+        "|---|---:|---:|---:|",
     ]
+
     for nom in PRETRAITEMENTS:
-        etoile = " (retenu)" if nom == meilleur else ""
-        lignes.append(f"| {nom}{etoile} | {taux[nom]:.1%} | {temps[nom]:.2f} s |")
+
+        corrects = round(taux[nom] * len(echantillon))
+
+        retenu = " **(RETENU)**" if nom == meilleur else ""
+
+        lignes.append(
+            f"| {nom}{retenu} | {corrects}/{len(echantillon)} "
+            f"| {taux[nom]:.1%} | {temps[nom]:.3f} s |"
+        )
 
     lignes += [
-        "\n### Matrice de confusion (détection des annonces suspectes)\n",
-        "| | Prédit suspecte | Prédit conforme |",
-        "|---|---|---|",
-        f"| **Réellement suspecte** | {vp} | {fn} |",
-        f"| **Réellement conforme** | {fp} | {vn} |",
-        f"\nPrécision = {precision:.1%} · Rappel = {rappel:.1%}\n",
+        "",
+        f"**Meilleur prétraitement sélectionné : {meilleur}**",
+        "",
+        "La méthode retenue est enregistrée dans le fichier de configuration "
+        "de méthode utilisé par la Vigie.",
+        "",
+        "## 2. Matrice de confusion : annonces suspectes\n",
+        "| Réalité / Prédiction | Prédit suspecte | Prédit conforme |",
+        "|---|---:|---:|",
+        f"| Réellement suspecte | {vp} | {fn} |",
+        f"| Réellement conforme | {fp} | {vn} |",
+        "",
+        f"- Vrais positifs (VP) : {vp}",
+        f"- Faux positifs (FP) : {fp}",
+        f"- Faux négatifs (FN) : {fn}",
+        f"- Vrais négatifs (VN) : {vn}",
+        f"- Annonces non évaluées : {non_evalues}",
+        "",
+        "## 3. Indicateurs de détection\n",
+        f"- **Précision : {precision:.1%}**",
+        f"- **Rappel : {rappel:.1%}**",
+        "",
+        "## 4. Méthodologie et limites\n",
+        "Les étiquettes non renseignées ont été générées automatiquement "
+        "à partir de la comparaison entre le prix de référence et le prix "
+        "saisi, ainsi que de la détection pHash des photos similaires.",
+        "",
+        "Ces étiquettes sont provisoires et ne constituent pas une vérité "
+        "terrain indépendante. Les indicateurs de précision et de rappel "
+        "mesurent donc la cohérence avec ces règles automatiques.",
+        "",
+        "Les prix de référence générés par OCR doivent également être "
+        "considérés comme provisoires.",
     ]
+
     texte = "\n".join(lignes)
-    with open("resultats_ia.md", "w", encoding="utf-8") as f:
-        f.write(texte)
-    print(texte)
+
+    FICHIER_RESULTATS.write_text(
+        texte,
+        encoding="utf-8"
+    )
+
+    print("\n" + texte)
+    print(f"\nRapport enregistré : {FICHIER_RESULTATS}")
+
+
+# --------------------------------------------------
+# 11. EXECUTION PRINCIPALE
+# --------------------------------------------------
+
+def verifier_tout():
+
+    config = charger_config()
+
+    configurer_tesseract(config)
+
+    con = ouvrir_connexion(config.chemin_db)
+
+    try:
+
+        references = charger_references()
+
+        similaires = photos_similaires(con)
+
+        echantillon = construire_echantillon(
+            con,
+            references,
+            similaires
+        )
+
+        if not echantillon:
+            print("Aucune annonce exploitable.")
+            return
+
+        # Comparaison des 5 prétraitements
+        taux, temps, meilleur = evaluer_pretraitements(
+            echantillon
+        )
+
+        # Matrice de confusion
+        matrice = calculer_matrice(
+            echantillon,
+            meilleur
+        )
+
+        # Rapport final
+        generer_rapport(
+            echantillon,
+            taux,
+            temps,
+            meilleur,
+            matrice
+        )
+
+    finally:
+        con.close()
 
 
 def main():

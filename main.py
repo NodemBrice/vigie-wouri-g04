@@ -59,6 +59,19 @@ def _etape_mission_4_commons(cfg: Config, limite_par_ville: int = 10) -> None:
     from src.images.commons import executer_commons
 
     executer_commons(config=cfg, limite=limite_par_ville)
+    
+def _etape_mission_5_ocr(cfg: Config) -> None:
+    """Exécute la lecture OCR des prix des annonces."""
+    from src.ocr.lecture_captures import verifier_tout
+
+    verifier_tout()
+
+
+def _etape_volet_ia(cfg: Config) -> None:
+    """Évalue les prétraitements OCR et les performances de détection."""
+    from src.ocr.Volet_IA import verifier_tout
+
+    verifier_tout(config=cfg)    
 
 
 def _etape_volet_cyber(cfg: Config) -> dict[str, Any]:
@@ -79,17 +92,51 @@ def _etape_volet_cyber(cfg: Config) -> dict[str, Any]:
     }
 
 
+
 def _construire_etapes_par_defaut(
     logger: logging.Logger,
     rapide: bool = False,
 ) -> list[tuple[str, EtapeFn]]:
-    """Assemble toutes les missions disponibles dans l'ordre du pipeline."""
+    """Assemble toutes les missions dans l'ordre du pipeline."""
+
     etapes: list[tuple[str, EtapeFn]] = [
-        ("mission_2_scrapy", lambda c: _etape_mission_2_scrapy(c, max_pages=1 if rapide else None)),
-        ("mission_3_playwright", lambda c: _etape_mission_3_playwright(c, limite=3 if rapide else None)),
-        ("mission_4_images_wouri", lambda c: _etape_mission_4_wouri(c, limite=5 if rapide else None)),
-        ("mission_4_wikimedia", lambda c: _etape_mission_4_commons(c, limite_par_ville=2 if rapide else 10)),
+        (
+            "mission_2_scrapy",
+            lambda c: _etape_mission_2_scrapy(
+                c, max_pages=1 if rapide else None
+            ),
+        ),
+        (
+            "mission_3_playwright",
+            lambda c: _etape_mission_3_playwright(
+                c, limite=3 if rapide else None
+            ),
+        ),
+        (
+            "mission_4_images_wouri",
+            lambda c: _etape_mission_4_wouri(
+                c, limite=5 if rapide else None
+            ),
+        ),
+        (
+            "mission_4_wikimedia",
+            lambda c: _etape_mission_4_commons(
+                c, limite_par_ville=2 if rapide else 10
+            ),
+        ),
+
+        # Mission 5 : lecture OCR
+        ("mission_5_ocr", _etape_mission_5_ocr),
+
+        # Volet IA : évaluation OCR et détection
+        ("volet_ia", _etape_volet_ia),
+
+        # Cybersécurité
+        ("volet_cybersecurite", _etape_volet_cyber),
     ]
+
+    return etapes
+
 
     # Mission 5 (OCR) : branchée automatiquement dès que src.ocr.runner existe
     try:

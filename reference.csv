@@ -1,1 +1,31 @@
-annonce,prix_saisi,prix_affiche_reel,bandeau_promo,suspecte_reelle,verifie_par,remarque
+﻿annonce,prix_saisi,prix_affiche_reel,bandeau_promo,suspecte_reelle,verifie_par,remarque
+A0001,15000,15000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0002,24500,24500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0003,2000,2000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0004,21000,21000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0005,8000,8000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0006,16500,16500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0007,24500,24500,,oui,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0008,24000,24000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0009,7000,7000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0010,19500,19500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0011,2500,2500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0012,13000,13000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0013,10000,10000,,oui,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0014,9500,9500,,oui,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0015,10000,40000,,oui,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0016,11500,9500,,oui,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0017,4000,4000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0018,13500,13500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0019,17000,17000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0020,2000,2000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0021,12000,12000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0022,18000,18000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0023,19500,19500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0024,3000,3000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0025,20500,20500,,oui,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0026,23000,23000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0027,12500,12500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0028,17500,17500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0029,7000,7000,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash
+A0030,23500,23500,,non,OCR automatique indépendant,Etiquette automatique provisoire : comparaison prix et pHash

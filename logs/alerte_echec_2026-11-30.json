@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-30T20:13:05+00:00",
+  "groupe": "G04",
+  "nb_erreurs": 1,
+  "erreurs": [
+    {
+      "etape": "mission_3_playwright",
+      "message": "Page.expect_response: Timeout 60000ms exceeded while waiting for event \"response\""
+    }
+  ]
+}
