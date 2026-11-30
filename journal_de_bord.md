@@ -10,3 +10,6 @@
 
 | 2026-11-30 | Zidane (Membre 2) | Volet Cybersécurité | Implémentation de `src/securite/exif_cleaner.py` (nettoyage EXIF + liste GPS) et `src/securite/analyse_robot.py` (téléchargement + détection du robot du 14/11 `154.72.172.84`, 0 faux positif humain) + 3 tests `tests/test_securite.py` | Terminé |
 | 2026-11-30 | Brice (Membre 1) | Mission 6 & Volet ASI | Implémentation de `src/exploitation/asi.py` (rotation logs, sauvegarde SQLite, miniatures, purge >30j, mesures stockage/304, alertes), `src/exploitation/rapport.py`, orchestrateur tolérant aux pannes `main.py`, `deploy/planification.md` et 5 tests hors-ligne `tests/test_exploitation.py` | En cours (prêt pour intégration) |
+
+| 2026-11-30 | Ondjii | Mission OCR | Lecture OCR Tesseract des captures, comparaison au prix saisi, détection des annonces suspectes (écart de prix + empreinte perceptuelle de photo similaire) et enregistrement dans `verifications(annonce, prix_saisi, prix_lu, ecart, statut)` | Terminé |
+| 2026-11-30 | Ondjii | Mission Volet IA | Constitution de l'échantillon `reference.csv` (`prix_affiche_reel`, `suspecte_reelle`), test de ≥ 3 prétraitements (recadrage bandeau, agrandissement, binarisation), sélection du meilleur pour la Vigie, matrice de confusion, précision et rappel | Terminé |
